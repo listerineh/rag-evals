@@ -2,6 +2,7 @@
 
 rag-eval ingest                      download SciFact and index it (local embeddings, no API cost)
 rag-eval retrieval                   recall@k / MRR / latency for lexical, vector and hybrid (no API cost)
+rag-eval tune-rrf                    pick the RRF lexical weight on the TRAIN split (no API cost)
 rag-eval answers --n 50 --yes        answers + judge on a fixed sample (calls the Claude API, costs money)
 """
 
@@ -42,6 +43,7 @@ def _environment() -> dict[str, str]:
         "chunk_overlap": str(s.chunk_overlap),
         "top_k": str(s.top_k),
         "rrf_k": str(s.rrf_k),
+        "rrf_lexical_weight": str(s.rrf_lexical_weight),
     }
 
 
@@ -140,6 +142,52 @@ async def cmd_retrieval(limit: int | None) -> None:
     print(f"-> {path}")
 
 
+TUNE_GRID = (0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.75, 1.0)
+
+
+async def cmd_tune_rrf(limit: int | None) -> None:
+    """Sweep the lexical weight on SciFact's train split (809 claims, disjoint from test)."""
+    corpus = scifact.load(scifact.download(DATA_DIR, splits=("train",)), split="train")
+    settings = get_settings()
+    service = build_service(settings)
+    retriever = service.retriever
+    engine = make_engine(settings.database_url)
+    sm = make_sessionmaker(engine)
+    qids = sorted(corpus.qrels)[:limit]
+    per_query: list[tuple[str, list[int], list[int]]] = []
+    doc_of: dict[int, str] = {}
+    async with sm() as s:
+        for qid in qids:
+            lex, vec = await retriever.candidates(s, corpus.queries[qid])
+            per_query.append((qid, lex, vec))
+            missing = [c for c in {*lex, *vec} if c not in doc_of]
+            doc_of.update(await retriever.document_ids(s, missing))
+    await engine.dispose()
+
+    grid: list[dict[str, float]] = []
+    for w in TUNE_GRID:
+        r10, mrr = [], []
+        for qid, lex, vec in per_query:
+            fused = retriever.fuse(lex, vec, lexical_weight=w)[:CHUNKS_PER_QUERY]
+            docs = metrics.dedupe_in_order(doc_of[c] for c, _ in fused)
+            r10.append(metrics.recall_at_k(docs, corpus.qrels[qid], 10))
+            mrr.append(metrics.mrr_at_k(docs, corpus.qrels[qid], 10))
+        grid.append(
+            {"lexical_weight": w, "recall_at_10": round(metrics.mean(r10), 4), "mrr_at_10": round(metrics.mean(mrr), 4)}
+        )
+    best = max(grid, key=lambda g: (g["recall_at_10"], g["mrr_at_10"]))
+    path = _write(
+        "tune-rrf", {"env": _environment(), "split": "train", "queries": len(qids), "grid": grid, "best": best}
+    )
+    print("| lexical weight | recall@10 | MRR@10 |\n|---|---|---|")
+    for g in grid:
+        mark = "  <- best" if g is best else ""
+        print(f"| {g['lexical_weight']} | {g['recall_at_10']:.3f} | {g['mrr_at_10']:.3f} |{mark}")
+    print(f"train queries: {len(qids)}")
+    print(f"evaluate on test with: RAG_RRF_LEXICAL_WEIGHT={best['lexical_weight']} uv run rag-eval retrieval")
+    print(f"-> {path}")
+
+
 async def cmd_answers(n: int, seed: int, judge_model: str) -> None:
     corpus = scifact.load(scifact.download(DATA_DIR))
     settings = get_settings()
@@ -218,6 +266,8 @@ def main() -> None:
     p_ing.add_argument("--batch", type=int, default=200)
     p_ret = sub.add_parser("retrieval")
     p_ret.add_argument("--limit", type=int)
+    p_tune = sub.add_parser("tune-rrf")
+    p_tune.add_argument("--limit", type=int)
     p_ans = sub.add_parser("answers")
     p_ans.add_argument("--n", type=int, default=50)
     p_ans.add_argument("--seed", type=int, default=0)
@@ -229,6 +279,8 @@ def main() -> None:
         asyncio.run(cmd_ingest(args.limit, args.batch))
     elif args.cmd == "retrieval":
         asyncio.run(cmd_retrieval(args.limit))
+    elif args.cmd == "tune-rrf":
+        asyncio.run(cmd_tune_rrf(args.limit))
     else:
         if not args.yes:
             parser.exit(

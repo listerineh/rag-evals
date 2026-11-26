@@ -27,17 +27,26 @@ class Hit:
         return f"chunk:{self.chunk_id}"
 
 
-def reciprocal_rank_fusion(rankings: Sequence[Sequence[int]], k: int = 60) -> list[tuple[int, float]]:
-    """Fuse ranked id lists: score(d) = sum(1 / (k + rank)), rank starting at 1.
+def reciprocal_rank_fusion(
+    rankings: Sequence[Sequence[int]], k: int = 60, weights: Sequence[float] | None = None
+) -> list[tuple[int, float]]:
+    """Fuse ranked id lists: score(d) = sum(w_i / (k + rank_i)), rank starting at 1.
 
-    Ties are broken by first appearance so the output is deterministic.
+    ``weights`` default to 1 for every ranking (classic RRF). A weight of 0
+    drops that ranking. Ties are broken by first appearance so the output is
+    deterministic.
     """
+    weights = list(weights) if weights is not None else [1.0] * len(rankings)
+    if len(weights) != len(rankings):
+        raise ValueError("one weight per ranking")
     scores: dict[int, float] = {}
     first_seen: dict[int, int] = {}
     order = 0
-    for ranking in rankings:
+    for ranking, weight in zip(rankings, weights, strict=True):
+        if weight == 0:
+            continue
         for rank, item in enumerate(ranking, start=1):
-            scores[item] = scores.get(item, 0.0) + 1.0 / (k + rank)
+            scores[item] = scores.get(item, 0.0) + weight / (k + rank)
             if item not in first_seen:
                 first_seen[item] = order
                 order += 1
@@ -78,10 +87,20 @@ _HYDRATE_SQL = text(
 
 
 class HybridRetriever:
-    def __init__(self, embedder: Embedder, candidates: int = 50, rrf_k: int = 60) -> None:
+    """Lexical + vector search fused with weighted RRF.
+
+    ``lexical_weight`` scales the full-text vote relative to the vector vote
+    (weight 1). It is tuned on SciFact's train split with ``rag-eval tune-rrf``,
+    never on the test split that the reported metrics come from.
+    """
+
+    def __init__(self, embedder: Embedder, candidates: int = 50, rrf_k: int = 60, lexical_weight: float = 1.0) -> None:
+        if lexical_weight < 0:
+            raise ValueError("lexical_weight must be >= 0")
         self._embedder = embedder
         self._candidates = candidates
         self._rrf_k = rrf_k
+        self.lexical_weight = lexical_weight
 
     async def lexical(self, session: AsyncSession, query: str, limit: int) -> list[tuple[int, float]]:
         rows = await session.execute(_LEXICAL_SQL, {"query": query, "limit": limit})
@@ -98,11 +117,27 @@ class HybridRetriever:
         elif mode is Mode.VECTOR:
             ranked = (await self.vector(session, query, top_k))[:top_k]
         else:
-            lex = await self.lexical(session, query, self._candidates)
-            vec = await self.vector(session, query, self._candidates)
-            fused = reciprocal_rank_fusion([[i for i, _ in lex], [i for i, _ in vec]], self._rrf_k)
-            ranked = fused[:top_k]
+            lex_ids, vec_ids = await self.candidates(session, query)
+            ranked = self.fuse(lex_ids, vec_ids)[:top_k]
         return await self._hydrate(session, ranked)
+
+    async def candidates(self, session: AsyncSession, query: str) -> tuple[list[int], list[int]]:
+        """Both candidate lists, so tuning can fuse them under many weights for one query."""
+        lex = await self.lexical(session, query, self._candidates)
+        vec = await self.vector(session, query, self._candidates)
+        return [i for i, _ in lex], [i for i, _ in vec]
+
+    def fuse(
+        self, lex_ids: Sequence[int], vec_ids: Sequence[int], lexical_weight: float | None = None
+    ) -> list[tuple[int, float]]:
+        w = self.lexical_weight if lexical_weight is None else lexical_weight
+        return reciprocal_rank_fusion([lex_ids, vec_ids], self._rrf_k, weights=[w, 1.0])
+
+    async def document_ids(self, session: AsyncSession, chunk_ids: Sequence[int]) -> dict[int, str]:
+        if not chunk_ids:
+            return {}
+        rows = await session.execute(_HYDRATE_SQL, {"ids": list(chunk_ids)})
+        return {r[0]: r[1] for r in rows}
 
     async def _hydrate(self, session: AsyncSession, ranked: list[tuple[int, float]]) -> list[Hit]:
         if not ranked:

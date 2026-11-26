@@ -30,7 +30,9 @@ def build_service(settings: Settings) -> RagService:
     embedder = FastEmbedder(settings.embedding_model, settings.embedding_dim)
     return RagService(
         embedder=embedder,
-        retriever=HybridRetriever(embedder, settings.candidates_per_retriever, settings.rrf_k),
+        retriever=HybridRetriever(
+            embedder, settings.candidates_per_retriever, settings.rrf_k, settings.rrf_lexical_weight
+        ),
         generator=ClaudeGenerator(settings.answer_model, settings.answer_effort, settings.answer_max_tokens),
         chunk_tokens=settings.chunk_tokens,
         chunk_overlap=settings.chunk_overlap,

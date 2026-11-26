@@ -8,7 +8,7 @@ A retrieval-augmented generation (RAG) service with an evaluation harness that r
 
 - **API**: FastAPI (`/ingest`, `/search`, `/ask`, `/health`), async SQLAlchemy 2.x, Pydantic v2.
 - **Storage**: Postgres 17 + pgvector. Schema managed with Alembic.
-- **Hybrid search**: Postgres full-text ranking (`tsvector` + `ts_rank_cd`, OR semantics) and cosine vector search (HNSW), fused with Reciprocal Rank Fusion (k = 60).
+- **Hybrid search**: Postgres full-text ranking (`tsvector` + `ts_rank_cd`, OR semantics) and cosine vector search (HNSW), fused with weighted Reciprocal Rank Fusion (k = 60). The weight of the full-text vote is tuned on SciFact's train split, never on the test split the metrics come from.
 - **Embeddings**: `BAAI/bge-small-en-v1.5` run locally with fastembed (ONNX). No embedding API cost, same vectors in CI and in production.
 - **Answers with citations**: retrieved chunks go to Claude (`claude-haiku-5-5`) as native `search_result` blocks with citations enabled, so every citation points back to a chunk id the API returned, not to text the model made up.
 - **Evaluation**: BEIR SciFact (5,183 abstracts, 300 test claims with expert relevance labels) and an LLM judge (`claude-sonnet-5-5`, structured output) that scores faithfulness claim by claim.
@@ -44,6 +44,7 @@ curl -s localhost:8000/ask -H 'content-type: application/json' -d '{"question":"
 ```bash
 uv run rag-eval ingest                # download SciFact and index it (free, local embeddings)
 uv run rag-eval retrieval             # recall@5/10, MRR@10, p50/p95 latency for lexical, vector, hybrid (free)
+uv run rag-eval tune-rrf              # sweep the RRF lexical weight on the train split (free)
 uv run rag-eval answers --n 50 --yes  # answers + judge on a fixed sample (paid API calls)
 ```
 
@@ -62,7 +63,7 @@ CI runs ruff, mypy (strict) and the full suite against a pgvector service contai
 ### Design decisions
 
 - **Postgres full-text instead of a BM25 extension.** `ts_rank_cd` is not BM25 (no IDF saturation), but it ships with Postgres and needs no extra extension. The ablation in `rag-eval retrieval` shows what the lexical side contributes.
-- **RRF instead of score blending.** Full-text and cosine scores live on different scales; rank fusion needs no calibration and has one parameter.
+- **Weighted RRF, tuned on train.** Full-text and cosine scores live on different scales, so ranks are fused instead of scores. The first measurement showed equal-weight RRF *losing* to vector search alone (recall@10 0.756 vs 0.829) because the full-text side is weak, so the full-text vote gets a weight picked on the 809 train claims and is then checked on the 300 test claims.
 - **Local embeddings.** Zero cost per query and deterministic CI, at the price of a smaller model than hosted embedding APIs.
 - **Native citation blocks.** The model cites `search_result` sources by id, so citation precision can be computed against the relevance labels directly.
 
@@ -106,7 +107,7 @@ Cada corrida escribe un JSON en `eval/results/` con el entorno (máquina, modelo
 ### Decisiones de diseño
 
 - **Texto completo de Postgres en vez de una extensión BM25**: `ts_rank_cd` no es BM25, pero viene con Postgres y no requiere extensiones extra. La ablación de `rag-eval retrieval` mide cuánto aporta.
-- **RRF en vez de mezclar puntajes**: las escalas de texto completo y coseno no son comparables; la fusión por rango no necesita calibración.
+- **RRF ponderado, ajustado en train**: las escalas de texto completo y coseno no son comparables, así que se fusionan rangos. La primera medición mostró que RRF con pesos iguales *perdía* contra la búsqueda vectorial sola (recall@10 0,756 vs 0,829), así que el voto de texto completo lleva un peso elegido con las 809 claims de train y se verifica en las 300 de test.
 - **Embeddings locales**: costo cero por consulta y CI determinista, a cambio de un modelo más pequeño que las APIs hospedadas.
 - **Bloques de cita nativos**: el modelo cita las fuentes por id, así que la precisión de citas se calcula directo contra las etiquetas de relevancia.
 

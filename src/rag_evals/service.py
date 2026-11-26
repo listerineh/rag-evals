@@ -60,6 +60,10 @@ class RagService:
         await session.commit()
         return len(docs), total_chunks
 
+    @property
+    def retriever(self) -> HybridRetriever:
+        return self._retriever
+
     async def search(self, session: AsyncSession, query: str, top_k: int, mode: Mode) -> list[Hit]:
         return await self._retriever.search(session, query, top_k, mode)
 

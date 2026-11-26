@@ -82,3 +82,23 @@ def test_parse_response_collects_unique_search_result_citations() -> None:
 
 def test_parse_response_flags_refusal() -> None:
     assert parse_response(fake_message([], stop_reason="refusal"), "claude-haiku-5-5").refused
+
+
+@pytest.mark.parametrize(
+    ("weights", "expected_first"),
+    [
+        ([1.0, 1.0], 1),  # classic RRF: agreement wins
+        ([0.0, 1.0], 3),  # lexical ignored: vector order
+        ([1.0, 0.0], 1),  # vector ignored: lexical order
+        ([0.1, 1.0], 3),  # weak lexical vote cannot overturn the vector ranking
+    ],
+)
+def test_weighted_rrf(weights: list[float], expected_first: int) -> None:
+    fused = reciprocal_rank_fusion([[1, 2, 3], [3, 1, 4]], k=60, weights=weights)
+    assert fused[0][0] == expected_first
+
+
+def test_weighted_rrf_drops_zero_weight_lists_and_validates() -> None:
+    assert [i for i, _ in reciprocal_rank_fusion([[9], [3, 4]], weights=[0.0, 1.0])] == [3, 4]
+    with pytest.raises(ValueError):
+        reciprocal_rank_fusion([[1], [2]], weights=[1.0])

@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     chunk_overlap: int = 40
     candidates_per_retriever: int = 50
     rrf_k: int = 60
+    # Weight of the full-text ranking in RRF (vector = 1). Tuned on the train split.
+    rrf_lexical_weight: float = 1.0
     top_k: int = 6
     answer_model: str = "claude-haiku-5-5"
     answer_effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"

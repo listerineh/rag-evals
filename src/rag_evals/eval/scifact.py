@@ -20,8 +20,8 @@ HF_BASE = "https://huggingface.co/datasets/BeIR"
 HF_FILES = {
     "corpus": f"{HF_BASE}/scifact/resolve/main/corpus/corpus-00000-of-00001.parquet",
     "queries": f"{HF_BASE}/scifact/resolve/main/queries/queries-00000-of-00001.parquet",
-    "qrels_test": f"{HF_BASE}/scifact-qrels/resolve/main/test.tsv",
 }
+HF_QRELS = f"{HF_BASE}/scifact-qrels/resolve/main/{{split}}.tsv"
 
 
 @dataclass(frozen=True)
@@ -59,19 +59,22 @@ def _from_hugging_face(target: Path) -> None:
     (target / "qrels").mkdir(parents=True, exist_ok=True)
     _parquet_to_jsonl(_fetch(HF_FILES["corpus"], timeout=120), target / "corpus.jsonl")
     _parquet_to_jsonl(_fetch(HF_FILES["queries"], timeout=120), target / "queries.jsonl")
-    (target / "qrels" / "test.tsv").write_bytes(_fetch(HF_FILES["qrels_test"], timeout=120))
 
 
-def download(dest: Path) -> Path:
+def download(dest: Path, splits: tuple[str, ...] = ("test",)) -> Path:
     target = dest / "scifact"
-    if (target / "corpus.jsonl").exists():
-        return target
-    dest.mkdir(parents=True, exist_ok=True)
-    try:
-        _from_ukp(dest)
-    except OSError as exc:
-        print(f"SciFact zip unavailable ({exc}); using the Hugging Face mirror")
-        _from_hugging_face(target)
+    if not (target / "corpus.jsonl").exists():
+        dest.mkdir(parents=True, exist_ok=True)
+        try:
+            _from_ukp(dest)
+        except OSError as exc:
+            print(f"SciFact zip unavailable ({exc}); using the Hugging Face mirror")
+            _from_hugging_face(target)
+    for split in splits:
+        qrels = target / "qrels" / f"{split}.tsv"
+        if not qrels.exists():
+            qrels.parent.mkdir(parents=True, exist_ok=True)
+            qrels.write_bytes(_fetch(HF_QRELS.format(split=split), timeout=120))
     return target
 
 
