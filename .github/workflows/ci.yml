@@ -33,4 +33,7 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy src tests
-      - run: uv run pytest -q -rs
+      - name: tests (integration against pgvector)
+        run: uv run pytest -q -rs | tee pytest.log # default shell runs with pipefail
+      - name: integration tests must not be skipped in CI
+        run: "! grep -q SKIPPED pytest.log"

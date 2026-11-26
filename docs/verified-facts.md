@@ -4,7 +4,8 @@ Only numbers produced by a command in this repo go here, with the date, machine 
 
 ## Measured
 
-_None yet._ The evaluation has not been run against a real database (see "Pending runs").
+- 2026-11-26, GitHub Actions `ubuntu-latest`, `pgvector/pgvector:0.8.0-pg17`, commit `ec4537f`: ruff, mypy (strict) and all 31 tests passed, including the 6 integration tests against real Postgres + pgvector (Alembic migration, hybrid search in all three modes, `/ask` end to end with a fake model).
+- No retrieval or answer metric has been measured yet (see "Pending runs").
 
 ## Pending runs
 
@@ -20,4 +21,3 @@ _None yet._ The evaluation has not been run against a real database (see "Pendin
 - Corpus: BEIR SciFact test split, 300 claims, 5,183 abstracts.
 - Embedding model: `BAAI/bge-small-en-v1.5` (384 dimensions), run locally.
 - Answer model: `claude-haiku-5-5` at effort `low`; judge: `claude-sonnet-5-5` at effort `medium`.
-- Test suite: 25 unit tests passing locally; 6 integration tests run in CI against `pgvector/pgvector:0.8.0-pg17`.
