@@ -27,12 +27,29 @@ Only numbers produced by a command in this repo go here, with the date, machine 
 
 Finding: on SciFact, equal-weight hybrid search is worse than vector search alone (recall@10 0.756 vs 0.829) and 6.6× slower at p50. The lexical side is weak (recall@10 0.521) and RRF gives it the same vote as the vector side. Latency includes embedding the query; the lexical query scans every chunk that shares any term.
 
+### RRF lexical weight, tuned on the train split — same machine, 809 SciFact train claims (disjoint from test)
+
+`uv run rag-eval tune-rrf` → `eval/results/20261126T212846Z-tune-rrf.json`. Vector weight fixed at 1, k = 60, 50 candidates per side.
+
+| Lexical weight | recall@10 | MRR@10 |
+|---|---|---|
+| **0.0** | **0.861** | **0.700** |
+| 0.05 | 0.860 | 0.697 |
+| 0.1 | 0.854 | 0.682 |
+| 0.2 | 0.850 | 0.660 |
+| 0.3 | 0.842 | 0.643 |
+| 0.5 | 0.829 | 0.625 |
+| 0.75 | 0.826 | 0.607 |
+| 1.0 | 0.798 | 0.583 |
+
+(0.15, 0.25 and 0.4 are in the result file and fall between their neighbours.)
+
+Every non-zero weight lowers both metrics, monotonically. The best weight is 0, which is vector search alone, so the test-split number for it is the `vector` row above (recall@10 0.829). Consequence in code: `DEFAULT_MODE = Mode.VECTOR`; hybrid remains available with `mode=hybrid`.
+
 ### Not measured yet
 
 | Metric | Command | Cost |
 |---|---|---|
-| RRF lexical weight picked on the train split (809 claims) | `uv run rag-eval tune-rrf` | free |
-| Test-split retrieval with that weight | `RAG_RRF_LEXICAL_WEIGHT=<w> uv run rag-eval retrieval` | free |
 | Faithfulness, citation precision, cost per question, `/ask` latency p50 / p95 | `uv run rag-eval answers --n 50 --yes` | paid: 50 Haiku answers + 50 Sonnet judge calls |
 
 ## Facts about the setup (not performance claims)

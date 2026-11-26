@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 
-from rag_evals.retrieval import Mode
+from rag_evals.retrieval import DEFAULT_MODE, Mode
 
 
 class DocumentIn(BaseModel):
@@ -21,7 +21,7 @@ class IngestResponse(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=2000)
     top_k: int | None = Field(default=None, ge=1, le=20)
-    mode: Mode = Mode.HYBRID
+    mode: Mode = DEFAULT_MODE
 
 
 class SourceOut(BaseModel):
@@ -57,7 +57,7 @@ class AskResponse(BaseModel):
 class SearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
     top_k: int = Field(default=10, ge=1, le=100)
-    mode: Mode = Mode.HYBRID
+    mode: Mode = DEFAULT_MODE
 
 
 class SearchHitOut(BaseModel):

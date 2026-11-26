@@ -6,9 +6,17 @@
 
 A retrieval-augmented generation (RAG) service with an evaluation harness that reports **measured** numbers instead of vibes: retrieval recall, answer faithfulness, citation precision, latency and cost per question.
 
+The harness changed the design. Hybrid search (full-text + vectors) was the plan; on SciFact it measured *worse* than vector search alone, and tuning the full-text weight on the train split drove it to zero. Vector search is now the default and hybrid is an option. Numbers: [`docs/verified-facts.md`](docs/verified-facts.md).
+
+| SciFact test, 300 claims | recall@10 | MRR@10 | p50 |
+|---|---|---|---|
+| vector (default) | **0.829** | **0.668** | **6.0 ms** |
+| hybrid, equal-weight RRF | 0.756 | 0.551 | 39.7 ms |
+| full-text only | 0.521 | 0.300 | 36.6 ms |
+
 - **API**: FastAPI (`/ingest`, `/search`, `/ask`, `/health`), async SQLAlchemy 2.x, Pydantic v2.
 - **Storage**: Postgres 17 + pgvector. Schema managed with Alembic.
-- **Hybrid search**: Postgres full-text ranking (`tsvector` + `ts_rank_cd`, OR semantics) and cosine vector search (HNSW), fused with weighted Reciprocal Rank Fusion (k = 60). The weight of the full-text vote is tuned on SciFact's train split, never on the test split the metrics come from.
+- **Search modes**: `vector` (default: cosine over a pgvector HNSW index), `lexical` (Postgres `tsvector` + `ts_rank_cd`, OR semantics) and `hybrid` (both, fused with weighted Reciprocal Rank Fusion, k = 60). Weights are tuned on SciFact's train split, never on the test split the metrics come from.
 - **Embeddings**: `BAAI/bge-small-en-v1.5` run locally with fastembed (ONNX). No embedding API cost, same vectors in CI and in production.
 - **Answers with citations**: retrieved chunks go to Claude (`claude-haiku-5-5`) as native `search_result` blocks with citations enabled, so every citation points back to a chunk id the API returned, not to text the model made up.
 - **Evaluation**: BEIR SciFact (5,183 abstracts, 300 test claims with expert relevance labels) and an LLM judge (`claude-sonnet-5-5`, structured output) that scores faithfulness claim by claim.
@@ -17,10 +25,10 @@ A retrieval-augmented generation (RAG) service with an evaluation harness that r
 
 ```
 client ──► FastAPI /ask
-             ├─► Postgres full-text (top 50) ─┐
-             ├─► pgvector HNSW (top 50) ──────┼─► RRF ─► top 6 chunks
-             │                                 │
-             └─► Claude + search_result blocks ◄┘ ─► answer + citations + cost
+             ├─► pgvector HNSW ─────────────────────┐   (default)
+             ├─► Postgres full-text ─► RRF ◄────────┤   (mode=hybrid)
+             │                                       ▼
+             └─► Claude + search_result blocks ◄── top 6 chunks ─► answer + citations + cost
 ```
 
 ### Run it
@@ -63,7 +71,7 @@ CI runs ruff, mypy (strict) and the full suite against a pgvector service contai
 ### Design decisions
 
 - **Postgres full-text instead of a BM25 extension.** `ts_rank_cd` is not BM25 (no IDF saturation), but it ships with Postgres and needs no extra extension. The ablation in `rag-eval retrieval` shows what the lexical side contributes.
-- **Weighted RRF, tuned on train.** Full-text and cosine scores live on different scales, so ranks are fused instead of scores. The first measurement showed equal-weight RRF *losing* to vector search alone (recall@10 0.756 vs 0.829) because the full-text side is weak, so the full-text vote gets a weight picked on the 809 train claims and is then checked on the 300 test claims.
+- **Vector by default, because the measurement said so.** Equal-weight RRF lost to vector search alone on the test split (recall@10 0.756 vs 0.829). Sweeping the full-text weight on the 809 train claims, every non-zero weight lowered recall, so the best weight was 0. Hybrid stays available for corpora where exact terms matter (product codes, IDs), which SciFact does not test. Trade-off: a query that only matches on a rare exact term can be missed.
 - **Local embeddings.** Zero cost per query and deterministic CI, at the price of a smaller model than hosted embedding APIs.
 - **Native citation blocks.** The model cites `search_result` sources by id, so citation precision can be computed against the relevance labels directly.
 
@@ -77,9 +85,11 @@ MIT
 
 Un servicio RAG (generación aumentada con recuperación) con un arnés de evaluación que reporta números **medidos**: recall de la recuperación, fidelidad de las respuestas, precisión de las citas, latencia y costo por pregunta.
 
+El arnés cambió el diseño: la búsqueda híbrida era el plan, pero en SciFact rindió *peor* que la vectorial sola (recall@10 0,756 vs 0,829), y al ajustar el peso del texto completo con el split de train el mejor valor fue 0. Ahora la vectorial es el modo por defecto y la híbrida es opcional.
+
 - **API**: FastAPI (`/ingest`, `/search`, `/ask`, `/health`), SQLAlchemy 2.x asíncrono, Pydantic v2.
 - **Almacenamiento**: Postgres 17 + pgvector, esquema con migraciones Alembic.
-- **Búsqueda híbrida**: ranking de texto completo de Postgres (`tsvector` + `ts_rank_cd`, semántica OR) y búsqueda vectorial por coseno (HNSW), fusionadas con Reciprocal Rank Fusion (k = 60).
+- **Modos de búsqueda**: `vector` (por defecto, coseno sobre un índice HNSW de pgvector), `lexical` (`tsvector` + `ts_rank_cd` de Postgres) e `hybrid` (ambos, fusionados con Reciprocal Rank Fusion ponderado, k = 60). Los pesos se ajustan con el split de train de SciFact, nunca con el de test.
 - **Embeddings**: `BAAI/bge-small-en-v1.5` en local con fastembed (ONNX). Sin costo de API de embeddings y con los mismos vectores en CI y en producción.
 - **Respuestas con citas**: los fragmentos recuperados van a Claude (`claude-haiku-5-5`) como bloques nativos `search_result` con citas activadas; cada cita apunta a un id de fragmento que devolvió la API.
 - **Evaluación**: BEIR SciFact (5.183 resúmenes, 300 afirmaciones de prueba con etiquetas de relevancia de expertos) y un juez LLM (`claude-sonnet-5-5`, salida estructurada) que evalúa la fidelidad afirmación por afirmación.
@@ -107,7 +117,7 @@ Cada corrida escribe un JSON en `eval/results/` con el entorno (máquina, modelo
 ### Decisiones de diseño
 
 - **Texto completo de Postgres en vez de una extensión BM25**: `ts_rank_cd` no es BM25, pero viene con Postgres y no requiere extensiones extra. La ablación de `rag-eval retrieval` mide cuánto aporta.
-- **RRF ponderado, ajustado en train**: las escalas de texto completo y coseno no son comparables, así que se fusionan rangos. La primera medición mostró que RRF con pesos iguales *perdía* contra la búsqueda vectorial sola (recall@10 0,756 vs 0,829), así que el voto de texto completo lleva un peso elegido con las 809 claims de train y se verifica en las 300 de test.
+- **Vectorial por defecto, porque la medición lo dijo**: RRF con pesos iguales perdía contra la búsqueda vectorial sola en test (recall@10 0,756 vs 0,829). Al barrer el peso del texto completo en las 809 claims de train, cualquier peso mayor a 0 bajaba el recall. La híbrida sigue disponible para corpus donde importan términos exactos (códigos, IDs). Trade-off: una consulta que solo coincide en un término raro y exacto puede perderse.
 - **Embeddings locales**: costo cero por consulta y CI determinista, a cambio de un modelo más pequeño que las APIs hospedadas.
 - **Bloques de cita nativos**: el modelo cita las fuentes por id, así que la precisión de citas se calcula directo contra las etiquetas de relevancia.
 

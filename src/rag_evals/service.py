@@ -9,7 +9,7 @@ from rag_evals.chunking import chunk_text
 from rag_evals.embeddings import Embedder
 from rag_evals.generation import Answer, Generator
 from rag_evals.models import Chunk, Document
-from rag_evals.retrieval import Hit, HybridRetriever, Mode
+from rag_evals.retrieval import DEFAULT_MODE, Hit, HybridRetriever, Mode
 from rag_evals.schemas import DocumentIn
 
 
@@ -72,7 +72,7 @@ class RagService:
         session: AsyncSession,
         question: str,
         top_k: int | None = None,
-        mode: Mode = Mode.HYBRID,
+        mode: Mode = DEFAULT_MODE,
     ) -> AskResult:
         t0 = time.perf_counter()
         hits = await self._retriever.search(session, question, top_k or self._top_k, mode)

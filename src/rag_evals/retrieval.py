@@ -14,6 +14,13 @@ class Mode(StrEnum):
     HYBRID = "hybrid"
 
 
+# Measured on SciFact (docs/verified-facts.md): vector search alone beats
+# equal-weight hybrid on the test split (recall@10 0.829 vs 0.756), and the
+# lexical weight tuned on the train split came out at 0. Hybrid stays available
+# for corpora where exact terms matter (IDs, codes), but is not the default.
+DEFAULT_MODE = Mode.VECTOR
+
+
 @dataclass(frozen=True)
 class Hit:
     chunk_id: int
@@ -111,7 +118,7 @@ class HybridRetriever:
         rows = await session.execute(_VECTOR_SQL, {"embedding": str(emb), "limit": limit})
         return [(r[0], float(r[1])) for r in rows]
 
-    async def search(self, session: AsyncSession, query: str, top_k: int, mode: Mode = Mode.HYBRID) -> list[Hit]:
+    async def search(self, session: AsyncSession, query: str, top_k: int, mode: Mode = DEFAULT_MODE) -> list[Hit]:
         if mode is Mode.LEXICAL:
             ranked = (await self.lexical(session, query, top_k))[:top_k]
         elif mode is Mode.VECTOR:
