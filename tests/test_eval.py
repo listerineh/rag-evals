@@ -70,3 +70,17 @@ def test_scifact_loader_keeps_only_positive_test_qrels(tmp_path: Path) -> None:
     assert corpus.qrels == {"q1": {"1"}}
     assert corpus.queries == {"q1": "claim one"}
     assert corpus.docs["2"] == ("T2", "two")
+
+
+def test_hugging_face_parquet_converts_to_beir_jsonl(tmp_path: Path) -> None:
+    import io
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    buf = io.BytesIO()
+    pq.write_table(pa.table({"_id": ["4983", "5836"], "title": ["T", None], "text": ["a", "b"]}), buf)
+    n = scifact._parquet_to_jsonl(buf.getvalue(), tmp_path / "corpus.jsonl")
+    rows = [line for line in (tmp_path / "corpus.jsonl").read_text().splitlines()]
+    assert n == 2
+    assert rows[1] == '{"_id": "5836", "title": "", "text": "b"}'
