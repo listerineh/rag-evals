@@ -46,11 +46,22 @@ Finding: on SciFact, equal-weight hybrid search is worse than vector search alon
 
 Every non-zero weight lowers both metrics, monotonically. The best weight is 0, which is vector search alone, so the test-split number for it is the `vector` row above (recall@10 0.829). Consequence in code: `DEFAULT_MODE = Mode.VECTOR`; hybrid remains available with `mode=hybrid`.
 
-### Not measured yet
+### Answers and judge — 2026-11-27, same machine, 50 SciFact test claims (seed 0)
 
-| Metric | Command | Cost |
-|---|---|---|
-| Faithfulness, citation precision, cost per question, `/ask` latency p50 / p95 | `uv run rag-eval answers --n 50 --yes` | paid: 50 Haiku answers + 50 Sonnet judge calls |
+`uv run rag-eval answers --n 50 --yes` → `eval/results/20261127T174254Z-answers.json`. Answers: `claude-haiku-5-5` at effort `low`, top 6 chunks from vector search. Judge: `claude-sonnet-5-5`. Run by the user from their own terminal; ingest re-run the same day (5,183 docs, 7,145 chunks, 236.6 s, `20261127T173634Z-ingest.json`).
+
+| Fact | Value |
+|---|---|
+| Faithfulness (share of an answer's claims the judge found supported by the retrieved chunks), mean | 0.946 |
+| Citation precision (share of cited documents that SciFact labels relevant), mean | 0.643 |
+| Answers with at least one citation | 43 / 50 |
+| Answer refusals / judge refusals | 1 / 0 |
+| `/ask` latency, retrieval + answer, p50 / p95 | 3,291 ms / 4,735 ms |
+| Answer cost per question | $0.00071 |
+| Judge cost per question | $0.0092 |
+| Total cost of the run | $0.50 ($0.035 answers + $0.46 judge) |
+
+Findings: the answers rarely say something the retrieved chunks do not support (faithfulness 0.946; 13 of 50 below 1.0, the lowest 0.5). Citations are the weaker side: on average about a third of an answer's cited documents are not among SciFact's relevant ones. Not measured here is why; one candidate is retrieval missing the relevant abstract for some claims (recall@10 0.829), another is that SciFact labels few documents per claim. Judging costs 13× more than answering.
 
 ## Facts about the setup (not performance claims)
 
